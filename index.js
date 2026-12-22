@@ -1735,6 +1735,9 @@ async function handleMessage(message, edited = false) {
   // Горячий путь: проверка — это только регулярки, без сетевых запросов,
   // а удаление — один запрос к VK.
   let reason = skipCheck ? null : inspectMessage(message);
+  if (reason) {
+    console.log(`[debug] найдено нарушение от user=${message.from_id}, cmid=${message.conversation_message_id}, reason="${reason}"`);
+  }
 
   // Репост из сообщества от админа/владельца беседы — не трогаем (остальные
   // проверки текста для него всё равно действуют).
