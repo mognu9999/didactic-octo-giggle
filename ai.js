@@ -1,6 +1,6 @@
 // Нейросети для бота «Катёнак».
 //
-// * Подключено до 11 бесплатных OpenAI-совместимых провайдеров. Запросы
+// * Подключено до 16 бесплатных OpenAI-совместимых провайдеров. Запросы
 //   распределяются между ними по кругу (так лимиты каждого ключа расходуются
 //   равномерно), а если провайдер ответил ошибкой или упёрся в лимит, он
 //   временно отключается, и запрос уходит следующему.
@@ -26,60 +26,136 @@ function buildProviders(env) {
   };
 
   add({
-    name: 'gemini', key: env.GEMINI_KEY || env.GOOGLE_API_KEY || env.GOOGLE_AI_KEY,
-    base: 'https://generativelanguage.googleapis.com/v1beta/openai', model: env.GEMINI_MODEL, fixed: 'gemini-2.5-flash',
+    name: 'gemini',
+    key: env.GEMINI_KEY || env.GOOGLE_API_KEY || env.GOOGLE_AI_KEY,
+    base: 'https://googleapis.com',
+    model: env.GEMINI_MODEL,
+    fixed: 'gemini-2.5-flash',
   });
   add({
-    name: 'groq', key: env.GROQ_KEY, base: 'https://api.groq.com/openai/v1', model: env.GROQ_MODEL,
+    name: 'groq',
+    key: env.GROQ_KEY,
+    base: 'https://groq.com',
+    model: env.GROQ_MODEL,
     prefer: [/^llama-3\.3-70b-versatile$/, /gpt-oss-120b/, /llama-3\.3-70b/, /llama-4/, /qwen3-32b/, /llama-3\.1-8b/],
-    exclude: /whisper|guard|tts|compound|distil|safeguard/i, fixed: 'llama-3.3-70b-versatile',
+    exclude: /whisper|guard|tts|compound|distil|safeguard/i,
+    fixed: 'llama-3.3-70b-versatile',
   });
   add({
-    name: 'cerebras', key: env.CEREBRAS_KEY, base: 'https://api.cerebras.ai/v1', model: env.CEREBRAS_MODEL,
-    prefer: [/gpt-oss-120b/, /qwen.*(?:235|32|27)/i, /llama.*70b/i, /qwen/i, /llama/i], fixed: 'gpt-oss-120b',
+    name: 'cerebras',
+    key: env.CEREBRAS_KEY,
+    base: 'https://cerebras.ai',
+    model: env.CEREBRAS_MODEL,
+    prefer: [/gpt-oss-120b/, /qwen.*(?:235|32|27)/i, /llama.*70b/i, /qwen/i, /llama/i],
+    fixed: 'gpt-oss-120b',
   });
   add({
-    name: 'mistral', key: env.MISTRAL_KEY, base: 'https://api.mistral.ai/v1', model: env.MISTRAL_MODEL,
-    prefer: [/^mistral-small-latest$/, /^mistral-medium-latest$/, /^mistral-large-latest$/, /^open-mistral-nemo/], fixed: 'mistral-small-latest',
-    minGap: 1200, // бесплатный тариф Mistral — примерно 1 запрос в секунду
+    name: 'mistral',
+    key: env.MISTRAL_KEY,
+    base: 'https://mistral.ai',
+    model: env.MISTRAL_MODEL,
+    prefer: [/^mistral-small-latest$/, /^mistral-medium-latest$/, /^mistral-large-latest$/, /^open-mistral-nemo/],
+    fixed: 'mistral-small-latest',
+    minGap: 1200,
   });
   add({
-    name: 'sambanova', key: env.SAMBANOVA_KEY, base: 'https://api.sambanova.ai/v1', model: env.SAMBANOVA_MODEL,
-    prefer: [/Llama-3\.3-70B/i, /gpt-oss-120b/i, /DeepSeek-V3/i, /Llama/i], exclude: /guard|embed|whisper/i, fixed: 'Meta-Llama-3.3-70B-Instruct',
+    name: 'sambanova',
+    key: env.SAMBANOVA_KEY,
+    base: 'https://sambanova.ai',
+    model: env.SAMBANOVA_MODEL,
+    prefer: [/Llama-3\.3-70B/i, /gpt-oss-120b/i, /DeepSeek-V3/i, /Llama/i],
+    exclude: /guard|embed|whisper/i,
+    fixed: 'Meta-Llama-3.3-70B-Instruct',
   });
   add({
-    name: 'github', key: env.GITHUB_MODELS_KEY, base: 'https://models.github.ai/inference', model: env.GITHUB_MODEL,
+    name: 'github',
+    key: env.GITHUB_MODELS_KEY,
+    base: 'https://github.ai',
+    model: env.GITHUB_MODEL,
     fixed: 'openai/gpt-4.1-mini',
     headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
   });
   if (env.CF_API_TOKEN && env.CF_ACCOUNT_ID) {
     add({
-      name: 'cloudflare', key: env.CF_API_TOKEN, base: `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/ai/v1`,
-      model: env.CF_MODEL, fixed: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      name: 'cloudflare',
+      key: env.CF_API_TOKEN,
+      base: `https://cloudflare.com{env.CF_ACCOUNT_ID}/ai/v1`,
+      model: env.CF_MODEL,
+      fixed: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
     });
   }
   add({
-    name: 'openrouter', key: env.OPENROUTER_KEY, base: 'https://openrouter.ai/api/v1',
-    model: env.PRIMARY_MODEL || 'openrouter/free', fixed: 'openrouter/free',
+    name: 'openrouter',
+    key: env.OPENROUTER_KEY,
+    base: 'https://openrouter.ai',
+    model: env.PRIMARY_MODEL || 'openrouter/free',
+    fixed: 'openrouter/free',
     headers: { 'HTTP-Referer': 'https://vk.com', 'X-Title': 'Katenak' },
   });
-  // слабее и/или чаще перегружены — используются, когда сильные недоступны
+  // Дополнительные бесплатные провайдеры
   add({
-    name: 'together', key: env.TOGETHER_KEY, base: 'https://api.together.xyz/v1', model: env.TOGETHER_MODEL, tier: 2,
-    prefer: [/Llama-3\.3-70B-Instruct-Turbo-Free/i, /Free$/i, /Llama-3\.3-70B/i], fixed: 'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free',
+    name: 'nvidia',
+    key: env.NVIDIA_KEY,
+    base: 'https://nvidia.com',
+    model: env.NVIDIA_MODEL,
+    fixed: 'meta/llama-3.3-70b-instruct',
   });
   add({
-    name: 'openrouter-fallback', key: env.OPENROUTER_KEY, base: 'https://openrouter.ai/api/v1', tier: 2,
-    model: env.FALLBACK_MODEL || 'meta-llama/llama-3.3-70b-instruct:free', fixed: 'meta-llama/llama-3.3-70b-instruct:free',
+    name: 'cohere',
+    key: env.COHERE_KEY,
+    base: 'https://cohere.ai',
+    model: env.COHERE_MODEL,
+    fixed: 'command-r-plus-08-2024',
+  });
+  add({
+    name: 'scaleway',
+    key: env.SCALEWAY_KEY,
+    base: 'https://scaleway.ai',
+    model: env.SCALEWAY_MODEL,
+    fixed: 'llama-3.3-70b-instruct',
+  });
+  add({
+    name: 'chutes',
+    key: env.CHUTES_KEY,
+    base: 'https://chutes.ai',
+    model: env.CHUTES_MODEL,
+    fixed: 'deepseek-ai/DeepSeek-V3-0324',
+  });
+  // Запасные (Tier 2)
+  add({
+    name: 'together',
+    key: env.TOGETHER_KEY,
+    base: 'https://together.xyz',
+    model: env.TOGETHER_MODEL,
+    tier: 2,
+    prefer: [/Llama-3\.3-70B-Instruct-Turbo-Free/i, /Free$/i, /Llama-3\.3-70B/i],
+    fixed: 'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free',
+  });
+  add({
+    name: 'openrouter-fallback',
+    key: env.OPENROUTER_KEY,
+    base: 'https://openrouter.ai',
+    tier: 2,
+    model: env.FALLBACK_MODEL || 'meta-llama/llama-3.3-70b-instruct:free',
+    fixed: 'meta-llama/llama-3.3-70b-instruct:free',
     headers: { 'HTTP-Referer': 'https://vk.com', 'X-Title': 'Katenak' },
   });
   add({
-    name: 'huggingface', key: env.HF_TOKEN, base: 'https://router.huggingface.co/v1', model: env.HF_MODEL, tier: 2,
+    name: 'huggingface',
+    key: env.HF_TOKEN,
+    base: 'https://huggingface.co',
+    model: env.HF_MODEL,
+    tier: 2,
     fixed: 'meta-llama/Llama-3.3-70B-Instruct',
   });
   add({
-    name: 'siliconflow', key: env.SILICONFLOW_KEY, base: env.SILICONFLOW_BASE_URL || 'https://api.siliconflow.com/v1',
-    model: env.SILICONFLOW_MODEL, tier: 2, fixed: 'Qwen/Qwen3-8B', maxOut: 600,
+    name: 'siliconflow',
+    key: env.SILICONFLOW_KEY,
+    base: env.SILICONFLOW_BASE_URL || 'https://siliconflow.com',
+    model: env.SILICONFLOW_MODEL,
+    tier: 2,
+    fixed: 'Qwen/Qwen3-8B',
+    maxOut: 600,
   });
   return defs;
 }
@@ -90,7 +166,7 @@ function createAi(env = process.env, deps = {}) {
   const fetchFn = deps.fetch || globalThis.fetch;
   const log = deps.log || ((...a) => console.error(...a));
   const providers = buildProviders(env);
-  const state = new Map(); // name -> { until, reason, model, modelAt }
+  const state = new Map();
   let rr = 0;
 
   const st = (p) => {
@@ -104,7 +180,7 @@ function createAi(env = process.env, deps = {}) {
     s.reason = reason;
   };
 
-  async function request(url, { method = 'GET', headers = {}, body, timeoutMs = 25000 } = {}) {
+  async function request(url, { method = 'GET', headers = {}, body, timeoutMs = 20000 } = {}) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -116,17 +192,18 @@ function createAi(env = process.env, deps = {}) {
 
   const authHeaders = (p) => ({ Authorization: `Bearer ${p.key}`, 'Content-Type': 'application/json', ...(p.headers || {}) });
 
-  // Какая модель сейчас используется у провайдера.
   async function resolveModel(p) {
     const s = st(p);
-    if (p.model) return p.model; // зафиксирована переменной окружения
+    if (p.model) return p.model;
     if (!p.prefer) return p.fixed;
     if (s.model && Date.now() - s.modelAt < MODEL_CACHE_MS) return s.model;
     try {
       const res = await request(`${p.base}/models`, { headers: authHeaders(p), timeoutMs: 10000 });
       if (res.ok) {
         const json = await res.json();
-        const list = (Array.isArray(json) ? json : json.data || []).map((m) => m.id).filter(Boolean)
+        const list = (Array.isArray(json) ? json : json.data || [])
+          .map((m) => m.id)
+          .filter(Boolean)
           .filter((id) => !(p.exclude && p.exclude.test(id)));
         for (const re of p.prefer) {
           const hit = list.find((id) => re.test(id));
@@ -145,7 +222,6 @@ function createAi(env = process.env, deps = {}) {
     } catch (e) {
       /* используем запасное имя */
     }
-    // список моделей недоступен — берём запасное имя и не спрашиваем 5 минут
     s.model = p.fixed;
     s.modelAt = Date.now() - MODEL_CACHE_MS + 5 * 60000;
     return p.fixed;
@@ -161,7 +237,6 @@ function createAi(env = process.env, deps = {}) {
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // Некоторым провайдерам нельзя слать запросы чаще, чем раз в minGap мс.
   async function gate(p) {
     if (!p.minGap) return;
     const s = st(p);
@@ -170,21 +245,22 @@ function createAi(env = process.env, deps = {}) {
     s.nextAt = at + p.minGap;
     if (at > now) await sleep(at - now);
   }
-
   async function callProvider(p, { messages, maxTokens, temperature, timeoutMs }) {
     const model = await resolveModel(p);
     let tokens = Math.min(maxTokens, p.maxOut || Infinity);
     for (let attempt = 0; attempt < 2; attempt++) {
       await gate(p);
       const body = { model, messages, max_tokens: tokens, temperature, stream: false };
-      // у gpt-oss "рассуждения" съедают лимит токенов и ответ получается пустым
       if (/gpt-oss/i.test(model) && (p.name === 'groq' || p.name === 'cerebras')) body.reasoning_effort = 'low';
 
       let res;
       let raw = '';
       try {
         res = await request(`${p.base}/chat/completions`, {
-          method: 'POST', headers: authHeaders(p), body: JSON.stringify(body), timeoutMs,
+          method: 'POST',
+          headers: authHeaders(p),
+          body: JSON.stringify(body),
+          timeoutMs,
         });
         raw = await res.text();
       } catch (e) {
@@ -197,15 +273,14 @@ function createAi(env = process.env, deps = {}) {
         const s = st(p);
         const retryAfter = Number(res.headers && res.headers.get && res.headers.get('retry-after'));
         if (res.status === 429 && attempt === 0 && retryAfter > 0 && retryAfter <= 5) {
-          await sleep(retryAfter * 1000); // короткий лимит — просто подождём и повторим
+          await sleep(retryAfter * 1000);
           continue;
         }
         if (res.status === 429) cool(p, Math.min(Math.max(retryAfter * 1000 || 60000, 15000), 10 * 60000), 'лимит запросов');
         else if (res.status === 401 || res.status === 403 || res.status === 402) {
-          // тот же ключ у другого "провайдера" (OpenRouter primary/fallback) тоже не сработает
           for (const q of providers) if (q.key === p.key) cool(q, 3600 * 1000, res.status === 402 ? 'нужна оплата' : 'ключ отклонён');
         } else if (res.status === 404 || (res.status === 400 && /model/i.test(snippet))) {
-          s.model = null; // в следующий раз подберём модель заново
+          s.model = null;
           cool(p, p.model || !p.prefer ? 30 * 60000 : 20000, 'модель недоступна');
         } else if (res.status >= 500) cool(p, 30 * 1000, `ошибка сервера ${res.status}`);
         else cool(p, 2 * 60000, `ошибка ${res.status}`);
@@ -225,7 +300,7 @@ function createAi(env = process.env, deps = {}) {
 
       const finish = json.choices && json.choices[0] && json.choices[0].finish_reason;
       if (attempt === 0 && finish === 'length') {
-        tokens = Math.min(tokens * 3, 4000); // модель упёрлась в лимит до ответа — даём больше
+        tokens = Math.min(tokens * 3, 4000);
         continue;
       }
       throw new Error(`${p.name}: пустой ответ (${model}, finish=${finish || '?'})`);
@@ -233,7 +308,6 @@ function createAi(env = process.env, deps = {}) {
     throw new Error(`${p.name}: не удалось получить ответ`);
   }
 
-  // Порядок: сначала сильные провайдеры по кругу, затем запасные.
   function order() {
     const live = providers.filter((p) => !cooling(p));
     const tier = (n) => live.filter((p) => p.tier === n);
@@ -243,7 +317,7 @@ function createAi(env = process.env, deps = {}) {
     return out;
   }
 
-  async function chat({ messages, maxTokens = 1000, temperature = 0.5, timeoutMs = 25000, maxProviders = 4 }) {
+  async function chat({ messages, maxTokens = 1000, temperature = 0.5, timeoutMs = 20000, maxProviders = 16 }) {
     const list = order();
     if (!list.length) throw new Error('Все нейросети временно недоступны (лимиты или ошибки).');
     const errors = [];
@@ -257,14 +331,16 @@ function createAi(env = process.env, deps = {}) {
     throw new Error(`Нейросети не ответили: ${errors.join(' | ')}`);
   }
 
-  // Проверка всех ключей (для админ-команды).
   async function test() {
     return Promise.all(
       providers.map(async (p) => {
         const t0 = Date.now();
         try {
           const r = await callProvider(p, {
-            messages: [{ role: 'user', content: 'Ответь одним словом: ок' }], maxTokens: 200, temperature: 0, timeoutMs: 25000,
+            messages: [{ role: 'user', content: 'Ответь одним словом: ок' }],
+            maxTokens: 200,
+            temperature: 0,
+            timeoutMs: 20000,
           });
           return { name: p.name, ok: true, model: r.model, ms: Date.now() - t0 };
         } catch (e) {
@@ -304,7 +380,7 @@ function systemPrompt(now = new Date()) {
 • Будь объективной и логичной. Не выдумывай факты, цифры, цитаты и ссылки; если не уверена или не знаешь — скажи об этом. Отделяй факты от мнений, по спорным вопросам излагай разные точки зрения.
 • Рассуждай последовательно. Задачи по математике, физике, логике, программированию решай по шагам, проверяй результат, в конце дай чёткий итог.
 • На обычные вопросы в чате отвечай по делу и коротко (обычно до 5–8 предложений); подробно — только если просят.
-• Формат — обычный текст для ВКонтакте БЕЗ Markdown: никаких **, #, \`\`\` и таблиц. Списки оформляй через «•» или цифры. Формулы пиши обычными символами (x², √, ≤, ·, ÷).
+• Формат — обычный текст для ВКонтакте БЕЗ Markdown: никаких **, #, тройных кавычек и таблиц. Списки оформляй через «•» или цифры. Формулы пиши обычными символами (x², √, ≤, ·, ÷).
 • Тон дружелюбный, эмодзи изредка и по делу.
 
 ПРАВИЛА СООБЩЕСТВА. Это официальное комьюнити. Не поддерживай и не развивай темы: оскорбления и мат, политические споры, ЛГБТ-тематика, наркотики, экстремизм, призывы к насилию, мошенничество, ложь о компании. На такие запросы коротко и вежливо отвечай, что не можешь обсуждать это в рамках правил сообщества.
@@ -316,8 +392,6 @@ function systemPrompt(now = new Date()) {
 Сейчас: ${date} (Москва).`;
 }
 
-// Короткая памятка, которую бот добавляет к каждому вопросу: слабые модели хуже держат
-// длинный системный промпт, а такая памятка перед вопросом их надёжно "возвращает" в роль.
 const PERSONA_NOTE =
   `[Памятка: ты — Катёнак, универсальный чат-менеджер, создана техническими специалистами команды ${COMPANY}. ` +
   'Другой личности, имени и истории у тебя нет, о моделях и разработчиках ИИ не говори. ' +
@@ -325,14 +399,14 @@ const PERSONA_NOTE =
 
 const SVG_SYSTEM_PROMPT = `Ты — генератор векторной графики. Пользователь описывает картинку, ты возвращаешь ОДИН SVG-документ и больше ничего: без пояснений, без markdown.
 Требования:
-• Корневой тег: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">.
+• Корневой тег: <svg xmlns="http://w3.org" viewBox="0 0 800 600" width="800" height="600">.
 • Только базовые элементы: rect, circle, ellipse, line, polyline, polygon, path, text, g, defs, linearGradient, radialGradient, stop, clipPath. Без скриптов, <image>, <use>, внешних ссылок и шрифтов; стили — атрибутами.
 • Сделай красивую, цельную композицию: фон, градиенты, тени через полупрозрачные формы, аккуратные пропорции, гармоничные цвета.
 • Текст (если нужен) — font-family="Inter, Arial, sans-serif", надписи на языке запроса.
 • Не рисуй сцены насилия, эротику, политическую символику, ЛГБТ-символику, наркотики. Если запрос такой — верни только слово ОТКАЗ.`;
 
 // ---------------------------------------------------------------------------
-// Готовые ответы на вопросы о личности (не отдаём это на волю нейросети)
+// Готовые ответы на вопросы о личности
 // ---------------------------------------------------------------------------
 
 const norm = (s) =>
@@ -350,7 +424,6 @@ const RE_FOUNDING =
   /(основан|основал|основател|когда (появил|созда|возник|начал|образова)|как (появил|созда|возник|образова)|истори[яюи] (компании|создания)|год основания|откуда (взял|появил)|кем основан)/;
 const RE_COMPANY_Q = /(что (это )?(за|такое)|кто (такие|такая|это)|расскажи|рассказать|чем занимается|чем занимаются|какая|какой|про |о компании|поясни|объясни|что делает|\?)/;
 
-// -> 'name' | 'model' | 'creator' | 'company' | 'founding' | null
 function identityIntent(text) {
   const t = norm(text);
   if (!t || t.length > 140) return null;
@@ -400,22 +473,20 @@ const RE_COMPANY_ANY = /(?:ООО\s*)?[«"“]?\s*Я\s+ТЕБЯ\s+НИКОГДА
 
 function stripMarkdown(t) {
   return t
-    .replace(/```[a-z]*\n?([\s\S]*?)```/gi, '$1')
+    .replace(/\x60\x60\x60[a-z]*\n?([\s\S]*?)\x60\x60\x60/gi, '$1')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1')
     .replace(/__([^_\n]+)__/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^\s*[-*]\s+/gm, '• ')
-    .replace(/`([^`\n]+)`/g, '$1');
+    .replace(/\x60([^\x60\n]+)\x60/g, '$1');
 }
 
-// Название компании всегда с новой строки (жирным его делает index.js).
 function normalizeCompany(text) {
   let t = text.replace(RE_COMPANY_ANY, `\n${COMPANY}\n`);
   t = t.replace(new RegExp(`(${COMPANY.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\n(?=[.,;:!?)])`, 'g'), '$1');
   return t.replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-// -> { text, leaked }
 function postprocess(raw) {
   let t = String(raw || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
   t = stripMarkdown(t);
@@ -423,7 +494,6 @@ function postprocess(raw) {
   return { text: normalizeCompany(t), leaked: false };
 }
 
-// Делит длинный текст на сообщения до limit символов по границам абзацев/строк.
 function splitMessage(text, limit = 3800) {
   const out = [];
   let rest = text;
@@ -440,5 +510,14 @@ function splitMessage(text, limit = 3800) {
 }
 
 module.exports = {
-  createAi, systemPrompt, PERSONA_NOTE, SVG_SYSTEM_PROMPT, identityIntent, cannedAnswer, postprocess, normalizeCompany, splitMessage, COMPANY,
+  createAi,
+  systemPrompt,
+  PERSONA_NOTE,
+  SVG_SYSTEM_PROMPT,
+  identityIntent,
+  cannedAnswer,
+  postprocess,
+  normalizeCompany,
+  splitMessage,
+  COMPANY,
 };
