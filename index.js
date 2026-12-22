@@ -98,7 +98,7 @@ const BOT_ADDED_TEXT =
 
 // Если удалить сообщение VK отказался (обычно автор — админ беседы), этого
 // автора не трогаем столько времени, чтобы не долбить VK бесполезными запросами.
-const REFUSED_COOLDOWN_MS = 5 * 60 * 1000;
+const REFUSED_COOLDOWN_MS = 10 * 1000;
 
 if (require.main === module && !TOKEN) {
   console.error('Не найден токен сообщества VK (VK_TOKEN или BOT_TOKEN).');
@@ -535,6 +535,21 @@ function pluralCrystals(n) {
   return 'кристаллов';
 }
 
+// Очищаем имя от невидимых символов и изолируем арабский текст (RTL) через
+// Unicode FSI/PDI (\u2068...\u2069), чтобы имена не исчезали и не ломали строку.
+function formatDisplayName(firstName, lastName, id) {
+  const raw = `${firstName || ''} ${lastName || ''}`
+    .replace(/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, '')
+    .replace(/[\[\]|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return `id${id}`;
+  if (/[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(raw)) {
+    return `\u2068${raw}\u2069`;
+  }
+  return raw;
+}
+
 const nameCache = new Map(); // userId -> "Имя Фамилия"
 async function getUserName(userId) {
   if (nameCache.has(userId)) return nameCache.get(userId);
@@ -542,7 +557,7 @@ async function getUserName(userId) {
     const res = await callApi('users.get', { user_ids: userId });
     const u = Array.isArray(res) ? res[0] : null;
     if (u) {
-      const name = `${u.first_name || ''} ${u.last_name || ''}`.trim();
+      const name = formatDisplayName(u.first_name, u.last_name, userId);
       if (name) {
         nameCache.set(userId, name);
         return name;
@@ -553,6 +568,7 @@ async function getUserName(userId) {
   }
   return `id${userId}`;
 }
+
 
 // ---------------------------------------------------------------------------
 // Команды: правила, бан, кристаллы, монетка, огонёк, серии, обнять, снежок, /запретить, /разрешить
@@ -1058,7 +1074,7 @@ async function getUserNames(ids) {
     try {
       const res = await callApi('users.get', { user_ids: chunk.join(',') });
       for (const u of Array.isArray(res) ? res : []) {
-        const name = `${u.first_name || ''} ${u.last_name || ''}`.trim();
+        const name = formatDisplayName(u.first_name, u.last_name, u.id);
         if (name) {
           nameCache.set(u.id, name);
           out.set(u.id, name);
@@ -1070,6 +1086,178 @@ async function getUserNames(ids) {
   }
   for (const id of ids) if (!out.has(id)) out.set(id, `id${id}`);
   return out;
+}
+
+// Кого имел в виду автор: reply на сообщение > упоминание [id1|..] > @username / ссылка / ник.
+async function resolveTarget(message, token) {
+  const t = replyTarget(message);
+  if (t && t.from_id > 0) return { id: t.from_id };
+  if (!token) return { id: null, none: true };
+  const mention = /^\[id(\d+)\|/.exec(token);
+  if (mention) return { id: Number(mention[1]) };
+  const bare = !/^(@|https?:|m\.|vk\.)/i.test(token);
+  const screen = token.replace(/^@/, '').replace(/^(?:https?:\/\/)?(?:m\.)?vk\.(?:com|ru)\//i, '');
+  try {
+    const res = await callApi('users.get', { user_ids: screen });
+    if (Array.isArray(res) && res[0] && res[0].id) return { id: res[0].id };
+  } catch (e) {
+    /* не нашли */
+  }
+  return { id: null, notFound: true, bare };
+}
+
+// Длинные списки режем на несколько сообщений (лимит VK — 4096 символов).
+async function sendChunks(peerId, header, lines, extra = {}) {
+  let chunk = header;
+  for (const line of lines) {
+    if (chunk.length + line.length + 1 > 3500) {
+      await sendMessage(peerId, chunk, extra);
+      chunk = '';
+    }
+    chunk += (chunk ? '\n' : '') + line;
+  }
+  if (chunk) await sendMessage(peerId, chunk, extra);
+}
+
+// Кликабельные ссылки на страницы пользователей в списках серий
+async function streakLines(list) {
+  const ids = list.flatMap((s) => [s.a, s.b]);
+  const names = await getUserNames(ids);
+  return list.map((s) => `[id${s.a}|${names.get(s.a)}] и [id${s.b}|${names.get(s.b)}] 🔥${s.days}`);
+}
+
+// --- картинки для /обнять и /снежок -----------------------------------------
+
+const ASSETS_DIR = path.join(__dirname, 'assets');
+const pictureCache = new Map();
+
+async function realUploadPicture(kind, peerId) {
+  const buf = fs.readFileSync(path.join(ASSETS_DIR, `${kind}.png`));
+  return uploadPhotoBuffer(buf, `${kind}.png`, peerId);
+}
+let uploadPicture = realUploadPicture;
+
+async function sendWithPicture(message, text, kind, extra = {}) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let attachment = pictureCache.get(kind);
+    if (!attachment) {
+      try {
+        attachment = await uploadPicture(kind, message.peer_id);
+        pictureCache.set(kind, attachment);
+      } catch (e) {
+        console.error(
+          `[picture] не удалось загрузить картинку ${kind}: ${e.message}. ` +
+            'Проверьте, что у ключа сообщества включено право на «Фотографии».'
+        );
+        break;
+      }
+    }
+    try {
+      return await replyTo(message, text, { ...extra, attachment });
+    } catch (e) {
+      if (e.vkCode === undefined) throw e;
+      pictureCache.delete(kind);
+      console.error(`[picture] VK не принял вложение ${kind}: ${e.message}`);
+    }
+  }
+  return replyTo(message, text, extra);
+}
+
+// --- огонёк (серии) ---------------------------------------------------------
+
+async function handleFireInvite(message, targetId) {
+  const peerId = message.peer_id;
+  const fromId = message.from_id;
+  const r = streaks.createInvite(peerId, fromId, targetId);
+  const names = await getUserNames([fromId, targetId]);
+  if (r.status === 'exists') {
+    return replyTo(message, `У вас уже есть серия с [id${targetId}|${names.get(targetId)}] 🔥${r.streak.days}`);
+  }
+  if (r.status === 'pending') {
+    return replyTo(message, `Предложение для [id${targetId}|${names.get(targetId)}] уже отправлено. Ждём ответа 🔥`);
+  }
+  const id = r.invite.id;
+  const keyboard = {
+    inline: true,
+    buttons: [
+      [
+        { action: { type: 'callback', label: 'Принять', payload: JSON.stringify({ fire: id, act: 'ok' }) }, color: 'positive' },
+        { action: { type: 'callback', label: 'Отказаться', payload: JSON.stringify({ fire: id, act: 'no' }) }, color: 'negative' },
+      ],
+    ],
+  };
+  await replyTo(
+    message,
+    `[id${targetId}|${names.get(targetId)}] вааау😻, [id${fromId}|${names.get(fromId)}] предлагает вам растить серию🥰`,
+    { keyboard, disable_mentions: 0 }
+  );
+}
+
+async function handleFireEvent(ev, payload, answer) {
+  const inv = streaks.getInvite(payload.fire);
+  if (!inv || inv.peerId !== ev.peer_id) return answer('Это предложение уже недействительно');
+  if (ev.user_id !== inv.to) return answer('Это предложение адресовано не вам');
+
+  if (payload.act === 'no') {
+    streaks.removeInvite(inv.id);
+    await answer();
+    const names = await getUserNames([inv.from]);
+    await sendMessage(inv.peerId, `[id${inv.from}|${names.get(inv.from)}], эх, извините пользователь не хочет общ с вами`, {
+      disable_mentions: 0,
+    });
+    return;
+  }
+  if (payload.act === 'ok') {
+    const s = streaks.accept(inv.id);
+    await answer();
+    if (!s) return;
+    const names = await getUserNames([s.a, s.b]);
+    await sendMessage(s.peerId, `одяяяя, [id${s.a}|${names.get(s.a)}] и [id${s.b}|${names.get(s.b)}] запускают серию!🔥`);
+    return;
+  }
+  return answer();
+}
+
+async function handleStreaksList(message) {
+  const list = streaks.listStreaks(message.peer_id);
+  if (!list.length) {
+    return replyTo(
+      message,
+      'В этом чате пока нет серий. Ответьте на сообщение пользователя словами «го агонь» или «огонёк», чтобы предложить ему серию 🔥'
+    );
+  }
+  await sendChunks(message.peer_id, 'Серии чата:', await streakLines(list));
+}
+
+async function runStreakTick(now = Date.now()) {
+  let events;
+  try {
+    events = streaks.tick(now);
+  } catch (e) {
+    console.error('Ошибка планировщика серий:', e);
+    return;
+  }
+  for (const ev of events) {
+    try {
+      if (ev.type === 'ended') {
+        const s = ev.streak;
+        const names = await getUserNames([s.a, s.b]);
+        await sendMessage(
+          s.peerId,
+          `[id${s.a}|${names.get(s.a)}] и [id${s.b}|${names.get(s.b)}] к сожалению ваша серия завершена, восстановить её никак не удастся, только начать заново.`,
+          { disable_mentions: 0 }
+        );
+      } else if (ev.type === 'fading') {
+        const header =
+          ev.kind === 'midnight'
+            ? 'Серии чата угасают.. Не оставьте общение во тьме..'
+            : 'Серии чата нужно обновить! Ответьте (reply) друг другу, чтобы огонёк не погас:';
+        await sendChunks(ev.peerId, header, await streakLines(ev.streaks), { disable_mentions: 0 });
+      }
+    } catch (e) {
+      console.error('[streaks] не удалось отправить сообщение в беседу:', e.message);
+    }
+  }
 }
 
 // Кого имел в виду автор: reply на сообщение > упоминание [id1|..] > @username / ссылка / ник.
